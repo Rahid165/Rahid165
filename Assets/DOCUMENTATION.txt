@@ -1,0 +1,585 @@
+================================================================================
+  MINECRAFT-STYLE INVENTORY SYSTEM FOR UNITY — FULL DOCUMENTATION
+  Version 1.0 | For Unity 2022.3+ with TextMeshPro
+================================================================================
+
+TABLE OF CONTENTS
+─────────────────
+1.  System Overview
+2.  File Structure
+3.  Scene Setup (Step-by-Step)
+4.  Core Systems Explained
+     4a. Item Base Class
+     4b. Inventory System
+     4c. Hotbar Controller
+     4d. Crafting System
+     4e. Workstations
+     4f. FPS Player Controller
+     4g. Player Stats
+     4h. World Items (pickup/drop)
+     4i. Inventory UI
+     4j. HUD Controller
+5.  How to Add New Items
+     5a. Generic Item (Resource/Misc)
+     5b. Food Item
+     5c. Weapon Item
+     5d. Tool Item
+     5e. Placeable Item
+     5f. Fully Custom Item Class
+6.  How to Add Crafting Recipes
+7.  How to Add Workstations
+8.  Keyboard & Mouse Controls
+9.  Common Questions & Troubleshooting
+10. Extending the System
+
+
+================================================================================
+1. SYSTEM OVERVIEW
+================================================================================
+
+This package provides a complete, object-oriented inventory system:
+
+  • Grid-based inventory (configurable rows × columns)
+  • 9-slot hotbar — switch with number keys 1-9 or mouse scroll wheel
+  • Equipped item 3D model visible under the player's camera
+  • Drop items (Q key or right-click in UI) — they appear as 3D pickups
+  • Drag-and-drop slot swapping in the inventory UI
+  • Crafting window lists ALL craftable items (not a grid — just a clean list)
+  • Workbench / Research Table / Furnace proximity unlocks extra recipes
+  • Item types: Food, Weapon, Tool, Placeable, Resource, Misc
+  • FPS controller: WASD, mouse look, sprint, crouch, jump, head bob
+  • Health & hunger stats with food buffs
+  • Tooltips on hover
+
+Everything is ScriptableObject-based: items and recipes are data assets,
+not MonoBehaviours, so they are easy to create in the Unity Editor.
+
+
+================================================================================
+2. FILE STRUCTURE
+================================================================================
+
+Scripts/
+├── Items/
+│   ├── Item.cs                   Base ScriptableObject for all items
+│   ├── FoodItem.cs               Food with hunger/health restore + buffs
+│   ├── WeaponToolItems.cs        WeaponItem, ToolItem, IDamageable, IMineable
+│   └── PlaceableItem.cs          Items you can place in the world
+│
+├── Inventory/
+│   ├── Inventory.cs              Core grid inventory + drop logic
+│   ├── HotbarController.cs       Slot switching, equipped model spawning
+│   └── WorldItem.cs              Pickup behaviour for dropped/spawned items
+│
+├── Crafting/
+│   ├── CraftingSystem.cs         Recipe database, station detection, crafting
+│   └── Workstation.cs            Component for in-world crafting stations
+│
+├── Player/
+│   ├── PlayerController.cs       FPS movement, look, sprint, crouch, head bob
+│   └── PlayerStats.cs            Health, hunger, buffs
+│
+├── UI/
+│   ├── InventoryUI.cs            Inventory + crafting panel manager
+│   ├── InventorySlotUI.cs        Single slot: icon, quantity, drag & drop
+│   └── HUDController.cs          Always-on HUD: bars, hotbar icons
+│
+└── GameManager.cs                Optional scene bootstrap + example items
+
+
+================================================================================
+3. SCENE SETUP (STEP-BY-STEP)
+================================================================================
+
+─── A. Player GameObject ───────────────────────────────────────────────────
+
+1. Create an empty GameObject named "Player".
+   • Tag it "Player".
+   • Add CharacterController (height 1.8, center Y 0.9, radius 0.4).
+   • Add PlayerController script.
+   • Add PlayerStats script.
+   • Add Inventory script (rows=4, columns=9, hotbarSize=9).
+   • Add CraftingSystem script (drag all your CraftingRecipe assets into allRecipes).
+   • Add HotbarController script.
+
+2. Inside Player, create a child: "GroundCheck"
+   • Position: (0, -0.9, 0)
+   • Assign to PlayerController → groundCheck.
+
+3. Inside Player, create a child: "PlayerCamera"
+   • Add Camera component.
+   • Position: (0, 1.5, 0) approximately.
+   • Assign to PlayerController → playerCamera.
+
+4. Inside PlayerCamera, create a child: "ItemHoldPoint"
+   • Position: (0.3, -0.25, 0.5) — tweak to taste (this is where the hand item appears).
+   • Assign to HotbarController → itemHoldPoint.
+
+5. Assign PlayerController reference on HotbarController → playerController.
+
+─── B. Canvas (Inventory + Crafting) ──────────────────────────────────────
+
+Create a Canvas (Screen Space - Overlay, Scale with Screen Size 1920×1080).
+Add InventoryUI script to the Canvas root.
+
+Inside Canvas build this hierarchy:
+
+InventoryPanel (Panel)
+  └── SlotGrid (with GridLayoutGroup, 64×64 cells, 4px spacing)
+        (slots will be instantiated here at runtime)
+
+CraftingPanel (Panel, placed to the RIGHT of InventoryPanel)
+  ├── StationStatusText (TextMeshProUGUI)
+  ├── RecipeScrollView (ScrollRect, vertical)
+  │     └── Content (with VerticalLayoutGroup)  ← recipeListParent
+  ├── IngredientText (TextMeshProUGUI)           ← shows selected recipe needs
+  ├── CraftingDescText (TextMeshProUGUI)
+  └── CraftButton (Button)
+        └── Text (TextMeshProUGUI "Craft")
+
+Assign all references on the InventoryUI component.
+
+─── C. Canvas (HUD — always visible) ──────────────────────────────────────
+
+Create a second Canvas named "HUDCanvas".
+Add HUDController script.
+
+Inside HUDCanvas:
+
+HealthBar (Slider)
+HungerBar (Slider)
+HealthText (TextMeshProUGUI)
+HungerText (TextMeshProUGUI)
+StationIndicatorText (TextMeshProUGUI, alpha 0 by default)
+
+HotbarRow (HorizontalLayoutGroup)
+  └── 9× HotbarSlot prefabs (each with InventorySlotUI component)
+
+Assign the 9 hotbar slot UIs to HUDController → hotbarSlots[].
+
+─── D. Prefabs ─────────────────────────────────────────────────────────────
+
+SlotPrefab (for inventory grid):
+  Image (background, 64×64)
+  InventorySlotUI component
+  Children: ItemIcon (Image), QuantityText (TMP), HighlightOverlay (Image)
+
+RecipeButtonPrefab (for crafting list):
+  Button (150×40)
+  Children: Icon (Image, 32×32), Label (TextMeshProUGUI)
+
+HotbarSlotPrefab:
+  Same structure as SlotPrefab but smaller (50×50), with highlight overlay.
+
+─── E. Workstations ───────────────────────────────────────────────────────
+
+1. Place a cube/model in the scene for your workbench.
+2. Add the Workstation script.
+3. Set stationType to Workbench (or ResearchTable, Furnace, etc).
+4. Optionally assign a highlight material.
+
+That's it! CraftingSystem auto-detects them by OverlapSphere each frame.
+
+─── F. Test Items ──────────────────────────────────────────────────────────
+
+1. Right-click in Project → Create → Inventory → Item (or Food Item, etc).
+2. Fill in name, description, icon, world prefab, equipped prefab.
+3. Add to Inventory → starting items on GameManager (for quick testing).
+
+
+================================================================================
+4. CORE SYSTEMS EXPLAINED
+================================================================================
+
+4a. ITEM BASE CLASS (Item.cs)
+──────────────────────────────
+Every item is a ScriptableObject that lives in your Project as an asset.
+Key fields:
+  • itemName, description, icon       — displayed in UI
+  • worldPrefab                        — spawned when item is dropped
+  • equippedPrefab                     — shown in player's hand
+  • maxStackSize                       — how many fit in one slot
+  • itemType                           — enum: Misc, Food, Weapon, Tool, Placeable, Resource
+
+Key virtual methods (override in subclasses):
+  • Use(PlayerController)              — called on left-click
+  • OnEquip(PlayerController)          — called when selected in hotbar
+  • OnUnequip(PlayerController)        — called when deselected
+
+4b. INVENTORY SYSTEM (Inventory.cs)
+────────────────────────────────────
+Singleton: Inventory.Instance
+Stores an array of InventorySlot (item + quantity).
+The LAST `hotbarSize` slots are the hotbar.
+
+Key methods:
+  AddItem(item, qty)     — adds to existing stacks first, then empty slots
+                           returns leftover quantity if full
+  RemoveItem(item, qty)  — removes from first matching stacks
+  HasItem(item, qty)     — returns bool
+  CountItem(item)        — total count across all slots
+  SwapSlots(a, b)        — swaps two slots (used for drag-and-drop)
+  DropItem(index, qty)   — removes from slot and spawns WorldItem in world
+
+Event: OnInventoryChanged — fires after any change, refreshes the UI.
+
+4c. HOTBAR CONTROLLER (HotbarController.cs)
+────────────────────────────────────────────
+Singleton: HotbarController.Instance
+Listens to number keys 1-9 and Mouse ScrollWheel.
+Scroll is disabled when inventory is open.
+
+When the selected slot changes:
+  • Destroys the previous equippedPrefab under ItemHoldPoint
+  • Instantiates the new item's equippedPrefab at ItemHoldPoint
+  • Calls item.OnEquip / item.OnUnequip
+
+UseEquipped()  — calls item.Use() on current hotbar item
+DropEquipped() — calls Inventory.DropItem() for current slot (Q key)
+
+4d. CRAFTING SYSTEM (CraftingSystem.cs)
+─────────────────────────────────────────
+Singleton: CraftingSystem.Instance
+Holds the master list of ALL CraftingRecipe ScriptableObjects.
+
+Each frame it runs Physics.OverlapSphere to find nearby Workstation components.
+GetAvailableRecipes() filters allRecipes by requiredStation.
+TryCraft(recipe) checks station + ingredients, then consumes and produces.
+
+CraftingRecipe fields:
+  result / resultQuantity              — what you get
+  ingredients (list of item+qty)       — what you spend
+  requiredStation                      — WorkstationType enum
+  craftingDescription                  — shown in the UI
+
+4e. WORKSTATIONS (Workstation.cs)
+──────────────────────────────────
+Place on any world object. Set stationType.
+CraftingSystem detects it by OverlapSphere — no wiring needed.
+Optionally provide a highlightMaterial to glow when player is near.
+
+4f. FPS PLAYER CONTROLLER (PlayerController.cs)
+────────────────────────────────────────────────
+Requires CharacterController on the same object.
+Features:
+  • WASD movement, Left Shift sprint, Left Ctrl crouch (toggle)
+  • Space jump (with variable gravity)
+  • Mouse look (X axis rotates player body, Y axis tilts camera only)
+  • Head bob while walking
+  • Cursor auto-locks/unlocks when inventory opens
+  • Left click → UseEquipped(), Q → DropEquipped()
+  • All input blocked when inventory is open
+
+4g. PLAYER STATS (PlayerStats.cs)
+───────────────────────────────────
+Tracks health and hunger.
+Hunger drains at `hungerDrainRate` per second.
+At hunger == 0, player takes `starveDamageRate` damage per second.
+Implements IDamageable so weapons can call TakeDamage().
+ApplyBuff(FoodBuff) adds a temporary speed/damage multiplier.
+UnityEvents: onHealthChanged, onHungerChanged, onDeath — hook up in Inspector.
+
+4h. WORLD ITEMS (WorldItem.cs)
+────────────────────────────────
+Added automatically when an item is dropped (Inventory.DropItem).
+Add this component manually to pre-placed pickup items in your scene.
+Features:
+  • Rigidbody thrown on spawn, then freezes after 1 second
+  • Bobbing + rotating animation
+  • Magnetic pull toward player within magnetRange
+  • Auto-pickup at pickupRange distance
+
+4i. INVENTORY UI (InventoryUI.cs)
+───────────────────────────────────
+Toggle: E or Tab key.
+Builds slot UI objects at runtime from the slotPrefab.
+Drag-and-drop between slots uses IBeginDragHandler / IDropHandler.
+Right-click a slot to drop 1 item.
+Hover a slot to show the tooltip.
+Recipe list is rebuilt whenever nearby stations change.
+Selecting a recipe shows ingredient requirements in green (have) / red (missing).
+
+4j. HUD CONTROLLER (HUDController.cs)
+───────────────────────────────────────
+Always-on UI.
+Subscribes to PlayerStats events for health/hunger bars.
+Subscribes to Inventory.OnInventoryChanged to refresh hotbar icons.
+Shows a fading message when nearby stations change.
+
+
+================================================================================
+5. HOW TO ADD NEW ITEMS
+================================================================================
+
+5a. GENERIC ITEM (Resource / Misc)
+────────────────────────────────────
+Right-click in Project panel → Create → Inventory → Item
+Fill in: itemName, description, icon, worldPrefab, maxStackSize.
+Set itemType to Resource or Misc.
+That's it. No code needed.
+
+5b. FOOD ITEM
+──────────────
+Right-click → Create → Inventory → Food Item
+Set hungerRestore (0-100) and healthRestore (0-100).
+Optionally assign a FoodBuff with duration, speedMultiplier, damageMultiplier.
+
+To create a food with CUSTOM effects (e.g., teleports the player):
+
+  [CreateAssetMenu(menuName = "Inventory/Examples/Magic Apple")]
+  public class MagicApple : FoodItem
+  {
+      public override void Use(PlayerController player)
+      {
+          base.Use(player);  // still restores hunger/health
+          // Custom code:
+          player.transform.position = new Vector3(0, 5, 0);
+          Debug.Log("Teleported!");
+      }
+  }
+
+5c. WEAPON ITEM
+────────────────
+Right-click → Create → Inventory → Weapon Item
+Set: damage, attackRange, attackCooldown, weaponType (Melee/Ranged/Magic).
+The built-in Use() raycast-attacks in front of the camera.
+
+Custom ranged weapon example:
+
+  [CreateAssetMenu(menuName = "Inventory/Examples/Bow")]
+  public class BowItem : WeaponItem
+  {
+      public GameObject arrowPrefab;
+      public float arrowForce = 20f;
+
+      public override void Use(PlayerController player)
+      {
+          Camera cam = player.playerCamera;
+          GameObject arrow = Instantiate(arrowPrefab,
+              cam.transform.position + cam.transform.forward,
+              cam.transform.rotation);
+          arrow.GetComponent<Rigidbody>().AddForce(cam.transform.forward * arrowForce, ForceMode.Impulse);
+      }
+  }
+
+5d. TOOL ITEM
+──────────────
+Right-click → Create → Inventory → Tool Item
+Set: toolType (Pickaxe/Axe/Shovel/Hoe/Shears), efficiency, durability.
+
+On any destructible world object, add a MonoBehaviour that implements IMineable:
+
+  public class Tree : MonoBehaviour, IMineable
+  {
+      public void Mine(float efficiency, ToolItem.ToolType toolType)
+      {
+          if (toolType == ToolItem.ToolType.Axe)
+          {
+              Debug.Log("Chopped tree with " + efficiency + " efficiency!");
+              // spawn wood items, destroy tree, etc.
+          }
+      }
+  }
+
+5e. PLACEABLE ITEM
+───────────────────
+Right-click → Create → Inventory → Placeable Item
+Set: placeRange, placementSurface (LayerMask), snapToGrid, gridSize, alignToSurface.
+Assign worldPrefab (the model that gets placed).
+Optionally assign previewPrefab (semi-transparent ghost — implement preview in a subclass).
+
+Custom placement with special post-place behavior:
+
+  [CreateAssetMenu(menuName = "Inventory/Examples/Campfire")]
+  public class CampfireItem : PlaceableItem
+  {
+      protected override void OnPlaced(GameObject placed, PlayerController player)
+      {
+          ParticleSystem fire = placed.GetComponentInChildren<ParticleSystem>();
+          if (fire) fire.Play();
+          Debug.Log("Campfire lit!");
+      }
+  }
+
+5f. FULLY CUSTOM ITEM CLASS
+─────────────────────────────
+Inherit from Item and override Use():
+
+  [CreateAssetMenu(menuName = "Inventory/Examples/Compass")]
+  public class CompassItem : Item
+  {
+      public override void Use(PlayerController player)
+      {
+          // Point the player toward (0,0,0) origin
+          Vector3 dir = (Vector3.zero - player.transform.position).normalized;
+          Debug.Log("Compass points: " + dir);
+      }
+  }
+
+NOTE: Always add [CreateAssetMenu] so you can create instances in the Editor.
+
+
+================================================================================
+6. HOW TO ADD CRAFTING RECIPES
+================================================================================
+
+1. Right-click in Project → Create → Inventory → Crafting Recipe.
+2. Name it something clear, e.g. "Recipe_Sword".
+3. Set:
+   • result          → drag in the Item ScriptableObject
+   • resultQuantity  → how many you get
+   • ingredients     → add entries (Item + quantity)
+   • requiredStation → None (anywhere), Workbench, ResearchTable, etc.
+   • craftingDescription → short flavour text shown in the UI
+
+4. Open the Player in the Hierarchy → find the CraftingSystem component.
+5. Drag the new CraftingRecipe asset into the "All Recipes" list.
+
+That's it. The crafting window will automatically show it when:
+  a) The player has at least 1 of each ingredient (UI shows requirements),
+  b) The required station is nearby (or station is None).
+
+
+================================================================================
+7. HOW TO ADD WORKSTATIONS
+================================================================================
+
+To add a new station type:
+
+1. Open CraftingSystem.cs and add your type to the WorkstationType enum:
+     Furnace,       <- already there
+     Anvil,         <- already there
+     MagicAltar,    <- add this
+
+2. Place a GameObject in the scene with a Workstation component.
+   Set stationType = MagicAltar.
+
+3. Create CraftingRecipe assets with requiredStation = MagicAltar.
+
+No other code changes needed — CraftingSystem detects any Workstation
+component by type automatically.
+
+Workstation detection range is set on CraftingSystem → stationDetectRange (default 3m).
+
+
+================================================================================
+8. KEYBOARD & MOUSE CONTROLS
+================================================================================
+
+Movement
+  W / A / S / D          Walk
+  Left Shift             Sprint
+  Space                  Jump
+  Left Ctrl              Toggle crouch
+
+Camera
+  Mouse Move             Look around (locked cursor)
+
+Hotbar
+  1 – 9                  Select hotbar slot directly
+  Mouse Scroll Up/Down   Cycle through hotbar slots
+
+Inventory
+  E  or  Tab             Open/close inventory & crafting panel
+  Escape                 Close inventory
+  Left-click drag        Move items between slots
+  Right-click (on slot)  Drop 1 item from that slot
+
+Item Actions
+  Left Mouse Button      Use / Attack with equipped item
+  Q                      Drop 1 of the currently equipped item
+
+
+================================================================================
+9. COMMON QUESTIONS & TROUBLESHOOTING
+================================================================================
+
+Q: Inventory slots don't appear in the UI.
+A: Make sure slotPrefab is assigned on InventoryUI, and it has an
+   InventorySlotUI component. Also make sure Inventory is in the scene
+   before InventoryUI.Start() runs (put Inventory on the Player which
+   should always be loaded).
+
+Q: The equipped item model doesn't show up.
+A: Check that the Item's equippedPrefab is assigned. Check that
+   HotbarController.itemHoldPoint is assigned (child of the camera).
+   The equipped prefab's colliders are disabled to avoid self-collision.
+
+Q: Crafting button stays greyed out.
+A: Either the player lacks ingredients OR the required station is not nearby.
+   The ingredient text turns red for missing items. Check stationType on
+   the recipe and make sure a matching Workstation is within stationDetectRange.
+
+Q: Dropped items fall through the floor.
+A: Make sure the floor has a Collider. WorldItem adds a Rigidbody on spawn
+   and does a 1-second settle before freezing.
+
+Q: Mouse cursor doesn't unlock when inventory opens.
+A: The cursor unlock is handled in PlayerController.Update(). Make sure
+   InventoryUI.Instance is not null (InventoryUI must be in the scene).
+
+Q: ScrollWheel selects inventory scrolls instead of hotbar slot.
+A: HotbarController checks `InventoryUI.Instance.IsOpen` before processing
+   scroll input. If you have another scroll-capturing UI element, make sure
+   it's consuming pointer events correctly.
+
+Q: How do I save the inventory?
+A: Serialise Inventory.Instance.Slots — each slot is [Serializable].
+   Store item names and use Resources.Load<Item>() or an ItemDatabase
+   to look them up on load.
+
+
+================================================================================
+10. EXTENDING THE SYSTEM
+================================================================================
+
+─── Adding an ItemDatabase ─────────────────────────────────────────────────
+For save/load, create a ScriptableObject:
+
+  [CreateAssetMenu(menuName = "Inventory/Item Database")]
+  public class ItemDatabase : ScriptableObject
+  {
+      public List<Item> allItems;
+      public Item FindByName(string name) => allItems.Find(i => i.itemName == name);
+  }
+
+─── Adding Item Durability to all items ────────────────────────────────────
+Add `public float durability` and `public float maxDurability` to Item.cs.
+Reduce on Use(). Destroy (remove from slot) when it hits 0.
+
+─── Adding Equipment Slots (armour, etc.) ──────────────────────────────────
+Create an EquipmentManager MonoBehaviour with public InventorySlot[] slots
+(Head, Chest, Legs, Feet, Offhand). Add UI panels for each.
+Call item.OnEquip() when an item is moved into an equipment slot.
+
+─── Adding Chest / Container Inventories ───────────────────────────────────
+Create a ChestInventory MonoBehaviour that contains its own Inventory instance.
+Open it by pressing E when looking at it (raycast from player, check for
+ChestInventory, call InventoryUI to open with the chest's inventory instead).
+
+─── Adding Recipes that Unlock via Research ────────────────────────────────
+Add a `bool isUnlocked` field to CraftingRecipe.
+In CraftingSystem.GetAvailableRecipes(), also filter by isUnlocked.
+Create a ResearchSystem that sets recipe.isUnlocked = true when the player
+"researches" near a ResearchTable.
+
+─── Adding a Right-Click Context Menu ──────────────────────────────────────
+In InventorySlotUI.OnPointerClick(), when right-clicked, instantiate a
+small popup with buttons: Use, Drop 1, Drop All, Split Stack.
+
+─── Adding Stack Splitting ─────────────────────────────────────────────────
+In Inventory.cs add:
+  public void SplitStack(int slotIndex)
+  {
+      var slot = slots[slotIndex];
+      if (slot.quantity < 2) return;
+      int half = slot.quantity / 2;
+      slot.Remove(half);
+      AddItem(slot.item, half);
+      OnInventoryChanged?.Invoke();
+  }
+
+================================================================================
+  END OF DOCUMENTATION
+  Questions or feature requests: extend the classes described above!
+================================================================================
